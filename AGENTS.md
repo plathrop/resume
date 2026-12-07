@@ -33,6 +33,8 @@ dist/                # GENERATED. Never edit directly; never commit hand changes
 
 \* PDF generation requires Chrome (via Puppeteer). After a fresh `npm install`, run `npm install-scripts approve puppeteer` — this npm blocks postinstall scripts by default. CI does a clean `npx puppeteer browsers install chrome` and is unaffected.
 
+**Node version is pinned in `mise.toml`** (`node = "24"`), and CI reads that same file — the workflow uses `setup-node`'s `node-version-file: mise.toml`, which parses the `[tools]` table. Bumping the pin moves local and CI together. **Do not add a literal `node-version:` to the workflow**: setup-node prefers it over the file, which would quietly desync CI from the repo pin and reintroduce the local/CI split. If `node --version` disagrees with `mise current node`, your shell has a non-mise Node ahead of the shims on `PATH`; use `mise exec -- npm test` to be certain you're on the pinned toolchain.
+
 **Installing Chrome, and the partial-extraction trap.** `npx puppeteer browsers install chrome` sometimes unpacks only a handful of entries (the tree stops right before the ~277MB `chrome` binary), leaves ~21MB of stub directories behind, and **exits 0 with no output** — a silent failure. From then on every retry fails *differently*, with "The browser folder … exists but the executable … is missing", because the installer refuses to repair a directory it finds. The recovery is always the same: delete the partial directory first.
 
 ```sh
