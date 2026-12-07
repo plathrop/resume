@@ -8,6 +8,7 @@
     "render": "resume export dist/index.html -t even",
     "pdf": "resume export dist/resume.pdf -t even",
     "validate": "resume validate resume.json",
+    "test": "node --test 'scripts/*.test.mjs'",
     "dev": "npx serve dist",
     "audit": "resume audit resume.json -t flat"
   },

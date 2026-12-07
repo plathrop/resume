@@ -28,9 +28,27 @@ dist/                # GENERATED. Never edit directly; never commit hand changes
 | `npm run render` | Render HTML only |
 | `npm run pdf` | Export styled PDF only (even theme) |
 | `npm run audit` | Print ATS compatibility score (flat theme; goal: stay above 90) |
+| `npm test` | Run the `node:test` suites in `scripts/` (currently the Chrome preflight) |
 | `npm run dev` | Serve `dist/` locally for review |
 
-\* PDF generation requires Chrome (via Puppeteer). After a fresh `npm install`, run `npm install-scripts approve puppeteer` — this npm blocks postinstall scripts by default. If Chrome extraction silently fails (known flakiness in the JS extractor), unzip the archives in `~/.cache/puppeteer/chrome*/` manually. CI does a clean `npx puppeteer browsers install chrome` and is unaffected.
+\* PDF generation requires Chrome (via Puppeteer). After a fresh `npm install`, run `npm install-scripts approve puppeteer` — this npm blocks postinstall scripts by default. CI does a clean `npx puppeteer browsers install chrome` and is unaffected.
+
+**Installing Chrome, and the partial-extraction trap.** `npx puppeteer browsers install chrome` sometimes unpacks only a handful of entries (the tree stops right before the ~277MB `chrome` binary), leaves ~21MB of stub directories behind, and **exits 0 with no output** — a silent failure. From then on every retry fails *differently*, with "The browser folder … exists but the executable … is missing", because the installer refuses to repair a directory it finds. The recovery is always the same: delete the partial directory first.
+
+```sh
+cache=~/.cache/puppeteer/chrome
+rm -rf "$cache/linux-<ver>"
+npx puppeteer browsers install chrome        # retry the installer, or:
+unzip -qo "$cache/<ver>-chrome-linux64.zip" -d "$cache/linux-<ver>"
+```
+
+`npm run build` tells you this (`scripts/chrome.mjs` prints the exact commands for the version Puppeteer wants), so read the notice rather than guessing.
+
+**How the build handles a missing browser** (`scripts/chrome.mjs`, tested by `npm test`): Chrome is a precondition for PDFs only — HTML/JSON/YAML/assets need no browser. So the preflight decides once, up front:
+
+- **CI (`CI=true`)** — missing Chrome is fatal (exit 1, before any work). The workflow installs Chrome explicitly, so its absence means that step broke; a deploy with silently missing PDFs regresses the public site.
+- **Local** — the PDF steps are skipped with one actionable notice, and the run exits 0. A browserless machine can still render and review prose. The views index page only links PDFs that were actually written.
+- **Chrome present** — PDF failures are real failures and throw. They are *not* downgraded to warnings. `resume audit` never launches Puppeteer, so it runs unconditionally regardless.
 
 ## Standard Workflow for Content Changes
 

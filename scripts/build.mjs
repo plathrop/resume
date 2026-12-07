@@ -28,6 +28,7 @@ import {
 import { fileURLToPath } from 'url';
 import { dirname, join, relative } from 'path';
 import YAML from 'yaml';
+import { probeChromeExecutable, decideChromePreflight } from './chrome.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -49,6 +50,25 @@ const buildEnv = {
 
 const run = (cmd) =>
   execSync(cmd, { cwd: rootDir, stdio: 'inherit', env: buildEnv });
+
+const indent = (text, spaces) =>
+  text
+    .split('\n')
+    .map((line) => (line ? ' '.repeat(spaces) + line : line))
+    .join('\n');
+
+// Chrome is only needed for the PDF steps. Decide up front rather than letting
+// three identical Puppeteer stack traces scroll past a green build.
+const chrome = decideChromePreflight({
+  isCI,
+  probe: probeChromeExecutable(),
+});
+if (chrome.status === 'fatal') {
+  console.error(`Build failed: Chrome is required in CI.\n\n${chrome.message}\n`);
+  console.error('The workflow installs Chrome before building; that step is broken.');
+  process.exit(1);
+}
+const pdfsAvailable = chrome.status === 'ok';
 
 // ── Views: filter/overlay merging ────────────────────────────────────────────
 //
@@ -208,22 +228,17 @@ function renderHtml(resumeJsonPath, outPath) {
   run(`npx resume export ${outPath} -t ${THEME} -r ${resumeJsonPath}`);
 }
 
+// Throws on any failure. Chrome availability was already checked, so a failure
+// here is a real rendering problem and must not be downgraded to a warning.
 function renderPdfs(resumeJsonPath, outDir) {
-  try {
-    run(`npx resume export ${outDir}/resume.pdf -t ${THEME} -r ${resumeJsonPath}`);
-    run(`npx resume export ${outDir}/resume-ats.pdf -t ${ATS_THEME} -r ${resumeJsonPath}`);
-  } catch (error) {
-    console.warn('Warning: PDF generation failed (Chrome may not be available)');
-    console.warn('PDFs will be generated in CI instead.');
-  }
+  run(`npx resume export ${outDir}/resume.pdf -t ${THEME} -r ${resumeJsonPath}`);
+  run(`npx resume export ${outDir}/resume-ats.pdf -t ${ATS_THEME} -r ${resumeJsonPath}`);
 }
 
+// `resume audit` scores the rendered HTML and never launches Puppeteer, so it
+// runs (and fails) unconditionally -- a bad score is a real finding.
 function audit(resumeJsonPath) {
-  try {
-    run(`npx resume audit ${resumeJsonPath} -t ${ATS_THEME}`);
-  } catch (error) {
-    console.warn('Warning: ATS audit failed (Chrome may not be available)');
-  }
+  run(`npx resume audit ${resumeJsonPath} -t ${ATS_THEME}`);
 }
 
 // ── Canonical build ──────────────────────────────────────────────────────────
@@ -264,7 +279,12 @@ if (existsSync(cnamePath)) {
 writeFileSync(join(rootDir, DIST_DIR, '.nojekyll'), '');
 
 console.log('7. Generating PDFs...');
-renderPdfs(RESUME_FILE, DIST_DIR);
+if (pdfsAvailable) {
+  renderPdfs(RESUME_FILE, DIST_DIR);
+} else {
+  console.log(`   skipped.\n\n${indent(chrome.message, 3)}\n`);
+  console.log('   HTML/JSON/YAML are unaffected; only the PDFs are missing.');
+}
 
 console.log('8. ATS audit (canonical)...');
 audit(RESUME_FILE);
@@ -297,7 +317,11 @@ if (viewFiles.length > 0) {
 
     renderHtml(viewJsonPath, `${outDir}/index.html`);
     postprocessHtml(join(rootDir, outDir, 'index.html'), viewResume);
-    renderPdfs(viewJsonPath, outDir);
+    if (pdfsAvailable) {
+      renderPdfs(viewJsonPath, outDir);
+    } else {
+      console.log('   PDFs skipped (no Chrome for Puppeteer)');
+    }
     audit(viewJsonPath);
 
     builtViews.push(view);
@@ -308,9 +332,11 @@ if (viewFiles.length > 0) {
   const links = builtViews
     .map(
       (v) =>
+        // Only link the PDFs if they were actually written; a dead link on a
+        // local `npm run dev` is the surprise this build is trying to avoid.
         `      <li><a href="${v.name}/">${v.name}</a>${
           v.description ? ` — ${v.description}` : ''
-        } (<a href="${v.name}/resume.pdf">pdf</a>, <a href="${v.name}/resume-ats.pdf">ats pdf</a>)</li>`,
+        }${pdfsAvailable ? ` (<a href="${v.name}/resume.pdf">pdf</a>, <a href="${v.name}/resume-ats.pdf">ats pdf</a>)` : ''}</li>`,
     )
     .join('\n');
   writeFileSync(
@@ -341,8 +367,11 @@ ${links}
 
 console.log('\nBuild complete! Output in dist/');
 console.log('  - index.html, resume.json, resume.yaml');
-console.log('  - resume.pdf, resume-ats.pdf (if Chrome available)');
+if (pdfsAvailable) console.log('  - resume.pdf, resume-ats.pdf');
 console.log('  - assets/');
 for (const v of builtViews) {
-  console.log(`  - views/${v.name}/ (html, json, pdfs)`);
+  console.log(`  - views/${v.name}/ (html, json${pdfsAvailable ? ', pdfs' : ''})`);
+}
+if (!pdfsAvailable) {
+  console.log('\nPDFs were skipped (no Chrome for Puppeteer). See the note above.');
 }
